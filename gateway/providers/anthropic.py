@@ -1,15 +1,27 @@
 """Anthropic Messages API over plain httpx (no SDK in the request path; see ADR-003/004)."""
 
+import json
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
+from httpx_sse import ServerSentEvent
 from pydantic import SecretStr
 
-from gateway.providers.anthropic_translate import DEFAULT_MAX_TOKENS, from_anthropic, to_anthropic
-from gateway.providers.base import ProviderError
-from gateway.providers.openai import REQUEST_TIMEOUT
-from gateway.schemas.openai import ChatCompletionRequest, ChatCompletionResponse
+from gateway.providers.anthropic_translate import (
+    DEFAULT_MAX_TOKENS,
+    StreamTranslator,
+    from_anthropic,
+    to_anthropic,
+)
+from gateway.providers.base import ChunkStream, ProviderError
+from gateway.providers.http_common import REQUEST_TIMEOUT, open_sse
+from gateway.schemas.openai import (
+    ChatCompletionChunk,
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +60,7 @@ class AnthropicProvider:
     async def chat(self, req: ChatCompletionRequest) -> ChatCompletionResponse:
         # UnsupportedFeature propagates before any network call.
         payload, dropped = to_anthropic(req, default_max_tokens=self._default_max_tokens)
-        headers = {
-            "x-api-key": self._api_key.get_secret_value(),
-            "anthropic-version": self._version,
-            "content-type": "application/json",
-        }
+        headers = self._headers()
 
         try:
             response = await self._client.post(
@@ -78,6 +86,72 @@ class AnthropicProvider:
         if dropped:
             logger.debug("anthropic dropped params for model=%s: %s", req.model, dropped)
         return completion.with_dropped_params(dropped)
+
+    async def open_stream(self, req: ChatCompletionRequest) -> ChunkStream:
+        # UnsupportedFeature propagates before any network call.
+        payload, dropped = to_anthropic(req, default_max_tokens=self._default_max_tokens)
+        payload["stream"] = True
+        translator = StreamTranslator(req.model)
+
+        events, stack = await open_sse(
+            self._client,
+            self._url,
+            payload=payload,
+            headers=self._headers(),
+            provider=self.name,
+            label="Anthropic",
+            model=req.model,
+            http_error=lambda response: self._http_error(response, req.model),
+        )
+        try:
+            # Validate before handing the stream out: read until the first chunk exists
+            # (normally message_start), so an early error event is still a normal HTTP error.
+            first: list[ChatCompletionChunk] = []
+            while not first:
+                event = await anext(events, None)
+                if event is None:
+                    raise ProviderError(
+                        502,
+                        "Anthropic ended the stream without data",
+                        retryable=True,
+                        provider=self.name,
+                    )
+                first = self._translate(translator, event)
+        except BaseException:
+            await stack.aclose()
+            raise
+
+        async def chunks() -> AsyncIterator[ChatCompletionChunk]:
+            for chunk in first:
+                yield chunk
+            async for event in events:
+                for chunk in self._translate(translator, event):
+                    yield chunk
+
+        return ChunkStream(chunks(), on_close=stack.aclose, dropped_params=dropped)
+
+    def _translate(
+        self, translator: StreamTranslator, event: ServerSentEvent
+    ) -> list[ChatCompletionChunk]:
+        if not event.data:
+            return []
+        try:
+            return translator.feed(event.event, json.loads(event.data))
+        except ValueError as exc:  # bad JSON or malformed event
+            logger.warning("anthropic sent an unparseable %r stream event", event.event)
+            raise ProviderError(
+                502,
+                "Anthropic returned an invalid stream event",
+                retryable=False,
+                provider=self.name,
+            ) from exc
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "x-api-key": self._api_key.get_secret_value(),
+            "anthropic-version": self._version,
+            "content-type": "application/json",
+        }
 
     def _error(self, status: int, message: str) -> ProviderError:
         return ProviderError(status, message, retryable=True, provider=self.name)

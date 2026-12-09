@@ -1,18 +1,24 @@
 """OpenAI chat completions over plain httpx (no SDK in the request path; see ADR-003)."""
 
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
+from httpx_sse import ServerSentEvent
 from pydantic import SecretStr, ValidationError
 
-from gateway.providers.base import ProviderError
-from gateway.schemas.openai import ChatCompletionRequest, ChatCompletionResponse
+from gateway.providers.base import ChunkStream, ProviderError
+from gateway.providers.http_common import REQUEST_TIMEOUT, open_sse
+from gateway.schemas.openai import (
+    ChatCompletionChunk,
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
-REQUEST_TIMEOUT = httpx.Timeout(connect=5.0, read=120.0, write=10.0, pool=5.0)
 
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 # Upstream says our credentials are bad: never echo its message (it can contain a key fragment).
@@ -63,6 +69,75 @@ class OpenAIProvider:
                 ) from exc
 
         raise self._http_error(response, req.model)
+
+    async def open_stream(self, req: ChatCompletionRequest) -> ChunkStream:
+        payload = req.model_dump(exclude_none=True)
+        payload["stream"] = True
+        # Always ask for usage (needed for accounting); the API layer forwards the usage
+        # chunk only if the client asked for it.
+        payload["stream_options"] = {**payload.get("stream_options", {}), "include_usage": True}
+
+        events, stack = await open_sse(
+            self._client,
+            self._url,
+            payload=payload,
+            headers={"Authorization": f"Bearer {self._api_key.get_secret_value()}"},
+            provider=self.name,
+            label="OpenAI",
+            model=req.model,
+            http_error=lambda response: self._http_error(response, req.model),
+        )
+        try:
+            first = await self._next_chunk(events)
+            if first is None:
+                raise ProviderError(
+                    502, "OpenAI ended the stream without data", retryable=True, provider=self.name
+                )
+        except BaseException:
+            await stack.aclose()
+            raise
+
+        async def chunks() -> AsyncIterator[ChatCompletionChunk]:
+            yield first
+            while (chunk := await self._next_chunk(events)) is not None:
+                yield chunk
+
+        return ChunkStream(chunks(), on_close=stack.aclose)
+
+    async def _next_chunk(
+        self, events: AsyncIterator[ServerSentEvent]
+    ) -> ChatCompletionChunk | None:
+        """Next chunk, or None at ``[DONE]``/end of stream. Raises ProviderError."""
+        async for event in events:
+            if not event.data:
+                continue
+            if event.data == "[DONE]":
+                return None
+            try:
+                data = event.json()
+            except ValueError as exc:
+                raise self._invalid_stream() from exc
+            if isinstance(data, dict) and isinstance(data.get("error"), dict):
+                error = data["error"]
+                logger.warning("openai sent an error event mid-stream: %s", error.get("type"))
+                raise ProviderError(
+                    500,
+                    str(error.get("message") or "OpenAI stream error")[:_MAX_MESSAGE_CHARS],
+                    retryable=True,
+                    provider=self.name,
+                    code=_str_or_none(error.get("code")),
+                )
+            try:
+                return ChatCompletionChunk.model_validate(data)
+            except ValidationError as exc:
+                raise self._invalid_stream() from exc
+        return None
+
+    def _invalid_stream(self) -> ProviderError:
+        logger.warning("openai sent an unparseable stream event")
+        return ProviderError(
+            502, "OpenAI returned an invalid stream event", retryable=False, provider=self.name
+        )
 
     def _error(self, status: int, message: str) -> ProviderError:
         return ProviderError(status, message, retryable=True, provider=self.name)

@@ -34,31 +34,33 @@ async def _model_not_found(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
-async def _provider_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, ProviderError)
+def provider_error_response(exc: ProviderError) -> tuple[int, ErrorResponse]:
+    """Map a ProviderError to the gateway's status and OpenAI-format error body."""
+
+    def body(type_: str, code: str | None, param: str | None = None) -> ErrorResponse:
+        return ErrorResponse(
+            error=ErrorDetail(message=exc.message, type=type_, code=code, param=param)
+        )
+
     status = exc.status_code
-    headers = {"Retry-After": exc.retry_after} if exc.retry_after else None
     if status == 429:
-        return openai_error(
-            429, exc.message, "rate_limit_error", code="rate_limit_exceeded", headers=headers
-        )
+        return 429, body("rate_limit_error", "rate_limit_exceeded")
     if status == 529:  # Anthropic "overloaded"
-        return openai_error(
-            503, exc.message, "api_error", code="upstream_overloaded", headers=headers
-        )
+        return 503, body("api_error", "upstream_overloaded")
     if status in (408, 504):
-        return openai_error(504, exc.message, "api_error", code="upstream_timeout")
+        return 504, body("api_error", "upstream_timeout")
     if status in _PASSTHROUGH_CLIENT_ERRORS:
-        return openai_error(
-            status,
-            exc.message,
-            "invalid_request_error",
-            code=exc.code or "upstream_error",
-            param=exc.param,
-        )
+        return status, body("invalid_request_error", exc.code or "upstream_error", exc.param)
     # Upstream 5xx, connection failures, or 401/403 etc. that are the gateway's problem
     # rather than the client's.
-    return openai_error(502, exc.message, "api_error", code="upstream_error", headers=headers)
+    return 502, body("api_error", "upstream_error")
+
+
+async def _provider_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ProviderError)
+    status, body = provider_error_response(exc)
+    headers = {"Retry-After": exc.retry_after} if exc.retry_after and status != 504 else None
+    return JSONResponse(status_code=status, content=body.model_dump(), headers=headers)
 
 
 async def _unsupported_feature(_: Request, exc: Exception) -> JSONResponse:

@@ -78,14 +78,6 @@ async def test_sdk_empty_messages_raises_bad_request(sdk: openai.AsyncOpenAI) ->
     assert exc_info.value.param == "messages"
 
 
-async def test_sdk_stream_raises_bad_request(sdk: openai.AsyncOpenAI) -> None:
-    with pytest.raises(openai.BadRequestError) as exc_info:
-        await sdk.chat.completions.create(model="fake-echo", messages=USER_HI, stream=True)
-
-    assert exc_info.value.code == "streaming_not_supported"
-    assert "streaming not supported yet" in exc_info.value.message
-
-
 async def test_sdk_rate_limit_maps_to_rate_limit_error(
     sdk: openai.AsyncOpenAI, started_app: FastAPI
 ) -> None:
