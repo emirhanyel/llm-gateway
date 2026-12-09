@@ -44,15 +44,20 @@ class ChatCompletionRequest(BaseModel):
 
 
 class Usage(BaseModel):
+    model_config = ConfigDict(extra="allow")  # e.g. prompt_tokens_details
+
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
 
 
 class Choice(BaseModel):
+    model_config = ConfigDict(extra="allow")  # e.g. logprobs
+
     index: int
     message: ChatMessage
-    finish_reason: FinishReason | None = "stop"
+    # Widened to str: upstreams may send values outside FinishReason (e.g. "function_call").
+    finish_reason: FinishReason | str | None = "stop"
 
 
 def _completion_id() -> str:
@@ -60,6 +65,9 @@ def _completion_id() -> str:
 
 
 class ChatCompletionResponse(BaseModel):
+    # Upstream fields we do not model (system_fingerprint, service_tier, ...) pass through.
+    model_config = ConfigDict(extra="allow")
+
     id: str = Field(default_factory=_completion_id)
     object: Literal["chat.completion"] = "chat.completion"
     created: int = Field(default_factory=lambda: int(time.time()))

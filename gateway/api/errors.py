@@ -37,14 +37,24 @@ async def _model_not_found(_: Request, exc: Exception) -> JSONResponse:
 async def _provider_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ProviderError)
     status = exc.status_code
+    headers = {"Retry-After": exc.retry_after} if exc.retry_after else None
     if status == 429:
-        return openai_error(429, exc.message, "rate_limit_error", code="rate_limit_exceeded")
+        return openai_error(
+            429, exc.message, "rate_limit_error", code="rate_limit_exceeded", headers=headers
+        )
     if status in (408, 504):
         return openai_error(504, exc.message, "api_error", code="upstream_timeout")
     if status in _PASSTHROUGH_CLIENT_ERRORS:
-        return openai_error(status, exc.message, "invalid_request_error", code="upstream_error")
-    # Upstream 5xx, or 401/403 etc. that are the gateway's problem rather than the client's.
-    return openai_error(502, exc.message, "api_error", code="upstream_error")
+        return openai_error(
+            status,
+            exc.message,
+            "invalid_request_error",
+            code=exc.code or "upstream_error",
+            param=exc.param,
+        )
+    # Upstream 5xx, connection failures, or 401/403 etc. that are the gateway's problem
+    # rather than the client's.
+    return openai_error(502, exc.message, "api_error", code="upstream_error", headers=headers)
 
 
 def _loc_to_param(loc: tuple[int | str, ...]) -> str | None:

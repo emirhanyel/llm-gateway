@@ -18,12 +18,20 @@ class ProviderError(Exception):
         *,
         retryable: bool,
         provider: str | None = None,
+        code: str | None = None,
+        param: str | None = None,
+        retry_after: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.retryable = retryable
         self.provider = provider
+        # Upstream's own error code/param, used when the error is passed through to the client.
+        self.code = code
+        self.param = param
+        # Raw Retry-After header value from upstream, forwarded on the gateway's response.
+        self.retry_after = retry_after
 
 
 @runtime_checkable

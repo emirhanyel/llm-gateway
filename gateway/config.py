@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import RedisDsn, SecretStr, field_validator
+from pydantic import Field, RedisDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./gateway.db"
     redis_url: RedisDsn
     openai_api_key: SecretStr | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model_prefixes: list[str] = Field(
+        default_factory=lambda: ["gpt-", "o1", "o3", "o4", "chatgpt-"]
+    )
     anthropic_api_key: SecretStr | None = None
     log_level: LogLevel = "INFO"
     enable_fake_provider: bool = True
