@@ -25,6 +25,10 @@ class Settings(BaseSettings):
         default_factory=lambda: ["gpt-", "o1", "o3", "o4", "chatgpt-"]
     )
     anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: str = "https://api.anthropic.com/v1"
+    anthropic_version: str = "2023-06-01"
+    anthropic_model_prefixes: list[str] = Field(default_factory=lambda: ["claude-"])
+    anthropic_default_max_tokens: int = Field(default=1024, ge=1)
     log_level: LogLevel = "INFO"
     enable_fake_provider: bool = True
 

@@ -5,7 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from gateway.providers.base import ProviderError
+from gateway.providers.base import ProviderError, UnsupportedFeature
 from gateway.routing.router import ModelNotFound
 from gateway.schemas.openai import ErrorDetail, ErrorResponse
 
@@ -42,6 +42,10 @@ async def _provider_error(_: Request, exc: Exception) -> JSONResponse:
         return openai_error(
             429, exc.message, "rate_limit_error", code="rate_limit_exceeded", headers=headers
         )
+    if status == 529:  # Anthropic "overloaded"
+        return openai_error(
+            503, exc.message, "api_error", code="upstream_overloaded", headers=headers
+        )
     if status in (408, 504):
         return openai_error(504, exc.message, "api_error", code="upstream_timeout")
     if status in _PASSTHROUGH_CLIENT_ERRORS:
@@ -55,6 +59,13 @@ async def _provider_error(_: Request, exc: Exception) -> JSONResponse:
     # Upstream 5xx, connection failures, or 401/403 etc. that are the gateway's problem
     # rather than the client's.
     return openai_error(502, exc.message, "api_error", code="upstream_error", headers=headers)
+
+
+async def _unsupported_feature(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, UnsupportedFeature)
+    return openai_error(
+        400, exc.message, "invalid_request_error", code="unsupported_parameter", param=exc.param
+    )
 
 
 def _loc_to_param(loc: tuple[int | str, ...]) -> str | None:
@@ -101,4 +112,5 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_exception)
     app.add_exception_handler(ModelNotFound, _model_not_found)
     app.add_exception_handler(ProviderError, _provider_error)
+    app.add_exception_handler(UnsupportedFeature, _unsupported_feature)
     app.add_exception_handler(RequestValidationError, _validation_error)

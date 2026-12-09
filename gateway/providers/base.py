@@ -34,6 +34,19 @@ class ProviderError(Exception):
         self.retry_after = retry_after
 
 
+class UnsupportedFeature(Exception):
+    """The request uses a feature the selected provider cannot serve (-> 400).
+
+    Raised instead of silently dropping when ignoring the feature would change what the
+    caller gets back (tools, n>1, images, ...); see ADR-004.
+    """
+
+    def __init__(self, param: str, message: str) -> None:
+        super().__init__(message)
+        self.param = param
+        self.message = message
+
+
 @runtime_checkable
 class Provider(Protocol):
     name: str

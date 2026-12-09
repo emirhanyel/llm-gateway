@@ -9,6 +9,7 @@ from gateway.api import chat, health
 from gateway.api.errors import register_exception_handlers
 from gateway.api.request_id import RequestIdMiddleware
 from gateway.config import Settings, get_settings
+from gateway.providers.anthropic import AnthropicProvider
 from gateway.providers.fake import FakeProvider
 from gateway.providers.openai import OpenAIProvider
 from gateway.routing.router import ProviderRegistry
@@ -36,6 +37,16 @@ def build_registry(settings: Settings, http_client: httpx.AsyncClient) -> Provid
         openai = OpenAIProvider(http_client, settings.openai_api_key, settings.openai_base_url)
         for prefix in settings.openai_model_prefixes:
             registry.register(prefix, openai)
+    if settings.anthropic_api_key is not None:
+        anthropic = AnthropicProvider(
+            http_client,
+            settings.anthropic_api_key,
+            settings.anthropic_base_url,
+            version=settings.anthropic_version,
+            default_max_tokens=settings.anthropic_default_max_tokens,
+        )
+        for prefix in settings.anthropic_model_prefixes:
+            registry.register(prefix, anthropic)
     return registry
 
 

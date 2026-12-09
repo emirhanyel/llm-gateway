@@ -2,6 +2,8 @@
 
 **Status:** Accepted · **Date:** 2026-12-09
 
+Temperature handling superseded by ADR-004.
+
 ## Context
 The gateway sits in front of several LLM vendors whose chat APIs differ in message layout, parameters and response shape. It needs one format for its public API and for everything inside it (routing, usage accounting, logging, caching), so that providers can be swapped without touching the rest of the code.
 

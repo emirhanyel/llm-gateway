@@ -4,9 +4,9 @@ import time
 import uuid
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-Role = Literal["system", "user", "assistant", "tool"]
+Role = Literal["system", "developer", "user", "assistant", "tool"]
 FinishReason = Literal["stop", "length", "tool_calls", "content_filter"]
 
 
@@ -74,6 +74,18 @@ class ChatCompletionResponse(BaseModel):
     model: str
     choices: list[Choice]
     usage: Usage
+
+    # Not serialized: request params the provider could not honour and silently dropped.
+    # The API layer reports them in the x-gateway-dropped-params header.
+    _dropped_params: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def dropped_params(self) -> list[str]:
+        return list(self._dropped_params)
+
+    def with_dropped_params(self, params: list[str]) -> "ChatCompletionResponse":
+        self._dropped_params = list(params)
+        return self
 
 
 class ErrorDetail(BaseModel):
