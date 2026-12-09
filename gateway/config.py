@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     log_level: LogLevel = "INFO"
+    enable_fake_provider: bool = True
 
     @field_validator("database_url")
     @classmethod

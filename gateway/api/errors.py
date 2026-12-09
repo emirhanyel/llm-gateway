@@ -1,0 +1,94 @@
+"""OpenAI-format error responses and the exception handlers that produce them."""
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from gateway.providers.base import ProviderError
+from gateway.routing.router import ModelNotFound
+from gateway.schemas.openai import ErrorDetail, ErrorResponse
+
+
+def openai_error(
+    status_code: int,
+    message: str,
+    type_: str,
+    *,
+    code: str | None = None,
+    param: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    body = ErrorResponse(error=ErrorDetail(message=message, type=type_, code=code, param=param))
+    return JSONResponse(status_code=status_code, content=body.model_dump(), headers=headers)
+
+
+# Upstream 4xx that describe the client's own request and can be passed through as-is.
+_PASSTHROUGH_CLIENT_ERRORS = frozenset({400, 404, 413, 422})
+
+
+async def _model_not_found(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ModelNotFound)
+    return openai_error(
+        404, str(exc), "invalid_request_error", code="model_not_found", param="model"
+    )
+
+
+async def _provider_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ProviderError)
+    status = exc.status_code
+    if status == 429:
+        return openai_error(429, exc.message, "rate_limit_error", code="rate_limit_exceeded")
+    if status in (408, 504):
+        return openai_error(504, exc.message, "api_error", code="upstream_timeout")
+    if status in _PASSTHROUGH_CLIENT_ERRORS:
+        return openai_error(status, exc.message, "invalid_request_error", code="upstream_error")
+    # Upstream 5xx, or 401/403 etc. that are the gateway's problem rather than the client's.
+    return openai_error(502, exc.message, "api_error", code="upstream_error")
+
+
+def _loc_to_param(loc: tuple[int | str, ...]) -> str | None:
+    parts = [str(p) for p in loc if p != "body"]
+    return ".".join(parts) or None
+
+
+async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    errors = exc.errors()
+    first = errors[0] if errors else {}
+    param = _loc_to_param(tuple(first.get("loc", ())))
+    message = first.get("msg", "Invalid request")
+    if param:
+        message = f"{param}: {message}"
+    if len(errors) > 1:
+        message += f" (and {len(errors) - 1} more error(s))"
+    return openai_error(400, message, "invalid_request_error", param=param)
+
+
+_HTTP_ERROR_CODES = {404: "not_found", 405: "method_not_allowed"}
+
+
+async def _http_exception(request: Request, exc: Exception) -> JSONResponse:
+    """Routing errors (unknown URL, wrong method) and any HTTPException raised by a route."""
+    assert isinstance(exc, StarletteHTTPException)
+    status = exc.status_code
+    if status == 404 and exc.detail == "Not Found":
+        message = f"Unknown request URL: {request.method} {request.url.path}"
+    elif status == 405 and exc.detail == "Method Not Allowed":
+        message = f"Method {request.method} is not allowed for {request.url.path}"
+    else:
+        message = str(exc.detail)
+    return openai_error(
+        status,
+        message,
+        "api_error" if status >= 500 else "invalid_request_error",
+        code=_HTTP_ERROR_CODES.get(status),
+        headers=exc.headers,  # keeps e.g. the Allow header on 405
+    )
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(StarletteHTTPException, _http_exception)
+    app.add_exception_handler(ModelNotFound, _model_not_found)
+    app.add_exception_handler(ProviderError, _provider_error)
+    app.add_exception_handler(RequestValidationError, _validation_error)

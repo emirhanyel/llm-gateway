@@ -13,6 +13,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "asgi-lifespan>=2.1",
+    "openai>=1.60",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "ruff>=0.8",
