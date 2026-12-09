@@ -79,6 +79,13 @@ async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
     errors = exc.errors()
     first = errors[0] if errors else {}
+    if first.get("type") == "json_invalid":
+        # FastAPI puts the character offset in loc ("body", <pos>); it is not a parameter.
+        position = first.get("loc", ())[-1:]
+        message = "Invalid JSON body"
+        if position and isinstance(position[0], int):
+            message += f" at position {position[0]}"
+        return openai_error(400, message, "invalid_request_error", param=None)
     param = _loc_to_param(tuple(first.get("loc", ())))
     message = first.get("msg", "Invalid request")
     if param:

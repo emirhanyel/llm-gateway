@@ -174,6 +174,28 @@ async def test_invalid_json_is_400(raw: httpx.AsyncClient) -> None:
 
 
 @pytest.mark.parametrize(
+    ("body", "position"),
+    [(b"{not json", 1), (b'{"model": "fake-echo",}', 22)],
+)
+async def test_invalid_json_reports_position_not_param(
+    raw: httpx.AsyncClient, body: bytes, position: int
+) -> None:
+    response = await raw.post(
+        "/v1/chat/completions", content=body, headers={"content-type": "application/json"}
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "error": {
+            "message": f"Invalid JSON body at position {position}",
+            "type": "invalid_request_error",
+            "code": None,
+            "param": None,
+        }
+    }
+
+
+@pytest.mark.parametrize(
     ("mode", "status", "type_", "code"),
     [
         ("429", 429, "rate_limit_error", "rate_limit_exceeded"),
