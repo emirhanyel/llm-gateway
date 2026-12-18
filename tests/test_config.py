@@ -1,16 +1,21 @@
 import logging
+from pathlib import Path
 
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
 from pydantic import ValidationError
 
+from gateway.config import DatabaseSettings, Settings, get_settings
 from gateway.main import create_app
 from tests.conftest import SettingsFactory
 
 
-def test_default_database_url_is_sqlite(make_settings: SettingsFactory) -> None:
-    assert make_settings().database_url == "sqlite+aiosqlite:///./gateway.db"
+def test_default_database_url_is_sqlite() -> None:
+    settings = Settings(_env_file=None, redis_url="redis://localhost:6379/0")  # type: ignore[call-arg]
+
+    assert settings.database_url == "sqlite+aiosqlite:///./gateway.db"
+    assert settings.database_auto_create is False
 
 
 @pytest.mark.parametrize(
@@ -80,3 +85,27 @@ async def test_startup_logs_enabled_provider(
 
     assert "Provider anthropic: enabled" in caplog.text
     assert "Provider openai: disabled" in caplog.text
+
+
+def test_tests_never_read_a_dotenv_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_settings: SettingsFactory
+) -> None:
+    (tmp_path / ".env").write_text(
+        "GATEWAY_OPENAI_BASE_URL=https://from-dotenv.test/v1\n"
+        "GATEWAY_REDIS_URL=redis://from-dotenv:6379/0\n"
+        "GATEWAY_DATABASE_URL=postgresql+asyncpg://from-dotenv/db\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)  # where pydantic-settings looks for ".env"
+
+    # Control: the file is valid and would be used if .env reading were on.
+    assert Settings(_env_file=".env").openai_base_url == "https://from-dotenv.test/v1"  # type: ignore[call-arg]
+
+    # Everything tests actually use ignores it.
+    assert Settings(redis_url="redis://localhost:6379/0").openai_base_url == (  # type: ignore[call-arg]
+        "https://api.openai.com/v1"
+    )
+    assert make_settings().openai_base_url == "https://api.openai.com/v1"
+    assert DatabaseSettings().database_url == "sqlite+aiosqlite:///./gateway.db"
+    with pytest.raises(ValidationError, match="redis_url"):
+        get_settings()  # redis_url would only come from the ignored .env

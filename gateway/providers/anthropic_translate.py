@@ -211,6 +211,12 @@ class StreamTranslator:
             case _:  # ping, content_block_start/stop, future event types
                 return []
 
+    def partial_usage(self) -> Usage | None:
+        """Usage so far: exact prompt/cache tokens once message_start has been seen."""
+        if "input_tokens" not in self._usage:
+            return None
+        return usage_from_anthropic(self._usage)
+
     def _merge_usage(self, usage: dict[str, Any] | None) -> None:
         if usage:
             self._usage.update({k: v for k, v in usage.items() if v is not None})

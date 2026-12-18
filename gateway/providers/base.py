@@ -6,6 +6,7 @@ from gateway.schemas.openai import (
     ChatCompletionChunk,
     ChatCompletionRequest,
     ChatCompletionResponse,
+    Usage,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,11 +71,18 @@ class ChunkStream:
         *,
         on_close: Callable[[], Awaitable[None]] | None = None,
         dropped_params: list[str] | None = None,
+        partial_usage: Callable[[], Usage | None] | None = None,
     ) -> None:
         self._chunks = chunks
         self._on_close = on_close
+        self._partial_usage = partial_usage
         self._closed = False
         self.dropped_params: list[str] = list(dropped_params or [])
+
+    def partial_usage(self) -> Usage | None:
+        """Usage known so far (e.g. prompt tokens sent at stream start), if the provider
+        reports any before the final usage chunk."""
+        return self._partial_usage() if self._partial_usage is not None else None
 
     def __aiter__(self) -> "ChunkStream":
         return self

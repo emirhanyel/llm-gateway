@@ -9,6 +9,9 @@ from gateway.api import chat, health
 from gateway.api.errors import register_exception_handlers
 from gateway.api.request_id import RequestIdMiddleware
 from gateway.config import Settings, get_settings
+from gateway.db.engine import create_all, make_engine
+from gateway.observability.pricing import PriceTable
+from gateway.observability.usage import UsageRecorder, engine_writer
 from gateway.providers.anthropic import AnthropicProvider
 from gateway.providers.fake import FakeProvider
 from gateway.providers.openai import OpenAIProvider
@@ -57,11 +60,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _log_providers(settings)
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, limits=HTTP_LIMITS) as client:
-            app.state.http_client = client
-            app.state.registry = build_registry(settings, client)
-            logger.info("Model prefixes served: %s", app.state.registry.prefixes or "none")
-            yield
+        app.state.pricing = PriceTable.load(settings.pricing_file)
+        engine = make_engine(settings.database_url)
+        if settings.database_auto_create:
+            await create_all(engine)
+        recorder = UsageRecorder(
+            engine_writer(engine),
+            maxsize=settings.usage_queue_maxsize,
+            flush_interval_s=settings.usage_flush_interval_s,
+            batch_size=settings.usage_batch_size,
+        )
+        app.state.db_engine = engine
+        app.state.usage = recorder
+        await recorder.start()
+        try:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, limits=HTTP_LIMITS) as client:
+                app.state.http_client = client
+                app.state.registry = build_registry(settings, client)
+                logger.info("Model prefixes served: %s", app.state.registry.prefixes or "none")
+                yield
+        finally:
+            await recorder.stop()  # drain queued usage before the engine goes away
+            await engine.dispose()
 
     app = FastAPI(title="llm-gateway", lifespan=lifespan)
     app.state.settings = settings

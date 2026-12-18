@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, RedisDsn, SecretStr, field_validator
@@ -9,7 +10,12 @@ LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
 ALLOWED_DATABASE_SCHEMES = frozenset({"postgresql+asyncpg", "sqlite+aiosqlite"})
 
 
-class Settings(BaseSettings):
+DEFAULT_PRICING_FILE = Path(__file__).parent / "observability" / "pricing.yaml"
+
+
+class DatabaseSettings(BaseSettings):
+    """Just the database settings, so Alembic can run without the full app config."""
+
     model_config = SettingsConfigDict(
         env_prefix="GATEWAY_",
         env_file=".env",
@@ -18,6 +24,20 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "sqlite+aiosqlite:///./gateway.db"
+
+    @field_validator("database_url")
+    @classmethod
+    def _check_database_scheme(cls, value: str) -> str:
+        scheme, sep, _ = value.partition("://")
+        if not sep or scheme not in ALLOWED_DATABASE_SCHEMES:
+            allowed = ", ".join(sorted(ALLOWED_DATABASE_SCHEMES))
+            raise ValueError(f"database_url scheme must be one of: {allowed} (got {scheme!r})")
+        return value
+
+
+class Settings(DatabaseSettings):
+    # Create tables at startup (tests, quick local runs). Deployments run `alembic upgrade head`.
+    database_auto_create: bool = False
     redis_url: RedisDsn
     openai_api_key: SecretStr | None = None
     openai_base_url: str = "https://api.openai.com/v1"
@@ -32,14 +52,10 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     enable_fake_provider: bool = True
 
-    @field_validator("database_url")
-    @classmethod
-    def _check_database_scheme(cls, value: str) -> str:
-        scheme, sep, _ = value.partition("://")
-        if not sep or scheme not in ALLOWED_DATABASE_SCHEMES:
-            allowed = ", ".join(sorted(ALLOWED_DATABASE_SCHEMES))
-            raise ValueError(f"database_url scheme must be one of: {allowed} (got {scheme!r})")
-        return value
+    pricing_file: Path = DEFAULT_PRICING_FILE
+    usage_queue_maxsize: int = Field(default=10_000, ge=1)
+    usage_flush_interval_s: float = Field(default=1.0, gt=0)
+    usage_batch_size: int = Field(default=100, ge=1)
 
     @field_validator("openai_api_key", "anthropic_api_key", mode="before")
     @classmethod

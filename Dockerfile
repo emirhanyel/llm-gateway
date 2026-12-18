@@ -17,8 +17,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY pyproject.toml uv.lock ./
 COPY gateway ./gateway
+# Always rebuild the project itself from the copied source. uv's cache key for a local
+# project is pyproject.toml by default, so with the cache mount above an unchanged
+# pyproject.toml would reinstall a stale cached wheel (old code / old pricing.yaml).
+# Dependencies still come from the cache.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-editable
+    uv sync --locked --no-dev --no-editable --reinstall-package llm-gateway
 
 # ---- runtime: plain Python with the prebuilt venv ----
 FROM python:3.12-slim-bookworm AS runtime
@@ -29,6 +33,9 @@ ENV PYTHONUNBUFFERED=1 \
 RUN useradd --create-home --uid 1000 app
 WORKDIR /app
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
+# Migrations run from the image: `alembic upgrade head` (see docker-compose.yml).
+COPY --chown=app:app alembic.ini ./
+COPY --chown=app:app migrations ./migrations
 
 USER app
 EXPOSE 8000

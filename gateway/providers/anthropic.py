@@ -128,7 +128,12 @@ class AnthropicProvider:
                 for chunk in self._translate(translator, event):
                     yield chunk
 
-        return ChunkStream(chunks(), on_close=stack.aclose, dropped_params=dropped)
+        return ChunkStream(
+            chunks(),
+            on_close=stack.aclose,
+            dropped_params=dropped,
+            partial_usage=translator.partial_usage,
+        )
 
     def _translate(
         self, translator: StreamTranslator, event: ServerSentEvent

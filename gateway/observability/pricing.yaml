@@ -1,0 +1,58 @@
+# Model prices in USD per million tokens, used to compute request_log.cost_usd at write time.
+#
+# Lookup: exact model name first, then the longest key that is a prefix of the model name
+# (so "gpt-5.4-mini-2026-..." matches "gpt-5.4-mini" before "gpt-5.4").
+# Values are read as decimals; write them as plain numbers or quoted strings.
+# An entry whose input/output price is null is a PLACEHOLDER: cost stays null (never 0) and a
+# warning is logged until it is filled in.
+#
+# Optional per model: cache_read_per_mtok, cache_write_per_mtok. If a request reports cache
+# tokens and the price is missing, those tokens are charged at input_per_mtok.
+#
+# Known limitation: tiered pricing by prompt length is not modelled. Claude Haiku 5.5 costs
+# more for prompts over 100k tokens; those requests are under-costed here.
+
+updated_at: "2026-12-18"
+sources:
+  openai: https://openai.com/api/pricing/
+  anthropic: https://platform.claude.com/docs/en/about-claude/pricing
+
+models:
+  # FAKE PRICES for the built-in fake provider. Round numbers so tests can check the maths.
+  fake-:
+    input_per_mtok: 1.00
+    output_per_mtok: 2.00
+    cache_read_per_mtok: 0.10
+    cache_write_per_mtok: 1.25
+
+  # --- OpenAI (standard rates, context < 270k) -------------------------------------------------
+  gpt-5.4:
+    input_per_mtok: "2.50"
+    output_per_mtok: "15.00"
+    cache_read_per_mtok: "0.25"
+  gpt-5.4-mini:
+    input_per_mtok: "0.75"
+    output_per_mtok: "4.50"
+    cache_read_per_mtok: "0.075"
+
+  # --- Anthropic (cache_write = 5-minute cache write) --------------------------------------
+  claude-opus-5-5:
+    input_per_mtok: "4.00"
+    output_per_mtok: "20.00"
+    cache_write_per_mtok: "5.00"
+    cache_read_per_mtok: "0.20"
+  claude-sonnet-5-5:
+    input_per_mtok: "2.00"
+    output_per_mtok: "10.00"
+    cache_write_per_mtok: "2.50"
+    cache_read_per_mtok: "0.10"
+  claude-haiku-5-5:
+    input_per_mtok: "0.10"
+    output_per_mtok: "0.50"
+    cache_write_per_mtok: "0.125"
+    cache_read_per_mtok: "0.01"
+
+  # --- Local models (Ollama): free ----------------------------------------------------------
+  llama:
+    input_per_mtok: "0"
+    output_per_mtok: "0"

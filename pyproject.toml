@@ -4,10 +4,15 @@ version = "0.1.0"
 description = "LLM gateway service"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "aiosqlite>=0.20",
+    "alembic>=1.14",
+    "asyncpg>=0.30",
     "fastapi>=0.115",
     "httpx>=0.28",
     "httpx-sse>=0.4",
     "pydantic-settings>=2.6",
+    "pyyaml>=6.0",
+    "sqlalchemy[asyncio]>=2.0",
     "uvicorn[standard]>=0.32",
 ]
 
@@ -27,6 +32,17 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["gateway"]
+# Non-Python files under gateway/ (e.g. observability/pricing.yaml) ship in the wheel because
+# hatchling includes every file in a package; tests/test_package_data.py checks it.
+
+[tool.uv]
+# Rebuild the local project when its code or package data changes, not only when
+# pyproject.toml does (uv's default). Covers non-editable installs outside Docker too.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "gateway/**/*.py" },
+    { file = "gateway/**/*.yaml" },
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
